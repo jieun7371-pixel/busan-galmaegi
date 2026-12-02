@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>새우깡 팡팡 (완성본)</title>
+<style>
+  body{margin:0;background:#0b2447;font-family:'Malgun Gothic',sans-serif;color:#fff;display:flex;justify-content:center}
+  #wrap{position:relative;width:min(98vw,calc(96vh*4/3));margin-top:6px}
+  canvas{width:100%;display:block;border-radius:12px}
+  #msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,.65);border-radius:12px;text-align:center;gap:10px;padding:16px}
+  #msg h1{margin:0;font-size:clamp(22px,4vw,40px)}
+  #msg p{margin:0;font-size:clamp(14px,2.2vw,22px)}
+  button{font-size:22px;padding:10px 30px;border:0;border-radius:26px;background:#ffd166;cursor:pointer;font-family:inherit}
+  video{display:none}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="cv" width="640" height="480"></canvas>
+  <div id="msg"><h1 id="mt">📷 카메라를 켜는 중...</h1><p id="mp">카메라 사용 창이 뜨면 '허용'을 눌러 주세요</p><button id="btn" style="display:none">시작!</button></div>
+</div>
+<video id="v" playsinline></video>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script>
+// ===== 새우깡 팡팡 (완성본) =====
+// ★ 여기 값을 바꿔서 나만의 게임을 만들어 보세요! ★
+const GOOD = '🍤';        // 잡아야 하는 것 (이모지를 바꿔 보세요)
+const BAD = '🌶️';         // 피해야 하는 것
+const GAME_TIME = 30;     // 게임 시간(초)
+const SPAWN = 0.8;        // 새로 나오는 간격(초) - 작을수록 많이 나와요
+const SPEED = 180;        // 떨어지는 속도 - 클수록 빨라요
+
+const W = 640, H = 480;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const video = document.getElementById('v');
+const msg = document.getElementById('msg'), mt = document.getElementById('mt'),
+      mp = document.getElementById('mp'), btn = document.getElementById('btn');
+let finger = null, items = [], score = 0, spawnT = 0, camReady = false;
+let state = 'ready', timeLeft = GAME_TIME, pops = [];
+let best = 0; try { best = +localStorage.getItem('shrimpBest') || 0; } catch (e) {}
+let ac = null;
+function beep(f) { // 효과음
+  try { ac = ac || new AudioContext(); const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = f; g.gain.value = 0.1; o.connect(g); g.connect(ac.destination);
+    o.start(); o.stop(ac.currentTime + 0.1); } catch (e) {}
+}
+
+// ----- 손 인식 (MediaPipe Hands) -----
+const hands = new Hands({ locateFile: f => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + f });
+hands.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+hands.onResults(r => {
+  if (!camReady) {
+    camReady = true;
+    mt.textContent = '🍤 새우깡 팡팡';
+    mp.innerHTML = '검지 손가락 끝으로 새우깡을 터치하세요!<br>🌶️ 고추는 피해야 해요 (' + GAME_TIME + '초)';
+    btn.style.display = '';
+  }
+  const l = r.multiHandLandmarks && r.multiHandLandmarks[0];
+  // 8번 점 = 검지 손가락 끝. 화면이 거울이라 x를 뒤집어요.
+  finger = l ? { x: (1 - l[8].x) * W, y: l[8].y * H } : null;
+});
+const cam = new Camera(video, { onFrame: async () => { await hands.send({ image: video }); }, width: 640, height: 480 });
+cam.start().catch(() => {
+  mt.textContent = '😢 카메라를 켤 수 없어요';
+  mp.textContent = '주소창 왼쪽 자물쇠에서 카메라를 허용하고 새로고침해 주세요';
+});
+
+// ----- 게임 -----
+function spawn() {
+  let kind = 'good';
+  if (Math.random() < 0.25) kind = 'bad';
+  items.push({ x: 40 + Math.random() * (W - 80), y: -30, kind, vy: SPEED * (0.8 + Math.random() * 0.5) });
+}
+function hit(it) { // 손가락에 닿았을 때
+  items = items.filter(i => i !== it);
+  score += it.kind === 'good' ? 1 : -1;
+  pops.push({ x: it.x, y: it.y, t: 0.6, s: it.kind === 'good' ? '+1' : '-1' });
+  beep(it.kind === 'good' ? 880 : 200);
+}
+function start() { score = 0; timeLeft = GAME_TIME; items = []; pops = []; state = 'play'; msg.style.display = 'none'; }
+function end() {
+  state = 'over'; msg.style.display = 'flex';
+  mt.textContent = '⏰ 끝! 내 점수: ' + score; mp.textContent = '';
+  btn.textContent = '다시 하기'; btn.style.display = '';
+  if (score > best) { best = score; try { localStorage.setItem('shrimpBest', best); } catch (e) {} mt.textContent += ' 🎉 신기록!'; }
+  mp.textContent = '최고 점수: ' + best;
+}
+btn.onclick = start;
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.05); last = now;
+  ctx.fillStyle = '#0b2447'; ctx.fillRect(0, 0, W, H);
+  if (camReady) { // 거울처럼 뒤집어서 카메라 화면 그리기
+    ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1); ctx.globalAlpha = 0.6;
+    ctx.drawImage(video, 0, 0, W, H); ctx.restore();
+  }
+  if (state === 'play') {
+    spawnT -= dt; if (spawnT <= 0) { spawn(); spawnT = SPAWN; }
+    timeLeft -= dt; if (timeLeft <= 0) end();
+    let k = 1;
+    k = 1 + (GAME_TIME - timeLeft) / GAME_TIME * 0.8; // 시간이 갈수록 빨라져요
+    for (const it of items) {
+      it.y += it.vy * k * dt;
+      if (finger && Math.hypot(it.x - finger.x, it.y - finger.y) < 45) hit(it);
+    }
+    items = items.filter(it => it.y < H + 40);
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '48px serif';
+  for (const it of items) {
+    ctx.fillText(it.kind === 'good' ? GOOD : BAD, it.x, it.y);
+  }
+  ctx.font = 'bold 28px sans-serif'; ctx.fillStyle = '#ffd166';
+  for (const p of pops) { p.t -= dt; ctx.fillText(p.s, p.x, p.y - (0.6 - p.t) * 60); }
+  pops = pops.filter(p => p.t > 0);
+  if (finger) { // 내 검지 손가락 끝
+    ctx.beginPath(); ctx.arc(finger.x, finger.y, 16, 0, 7); ctx.fillStyle = 'rgba(255,209,102,.9)'; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+  }
+  ctx.textAlign = 'left'; ctx.font = 'bold 28px sans-serif'; ctx.fillStyle = '#fff';
+  ctx.fillText('점수 ' + score, 14, 30);
+  ctx.textAlign = 'right'; ctx.fillText('⏱ ' + Math.ceil(Math.max(timeLeft, 0)), W - 14, 30);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
